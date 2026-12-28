@@ -113,7 +113,7 @@ interface Attempt {
 
 interface ChildRecord {
 	attempt: Attempt
-	snapshot: { system: unknown; messages: unknown; options: unknown }
+	snapshot: { system: unknown; messages: unknown[]; options: unknown }
 	state: FallbackState
 	chain: string[]
 	/** Only the original model's child gets the saved options. Fallbacks keep host-computed options. */
@@ -159,6 +159,30 @@ function createAttempt(model: string): Attempt {
 	// Stops are observed through race(); this keeps an unobserved stop from becoming unhandled.
 	stopped.catch(noop)
 	return { model, cancelled: false, timedOut: false, firstToken: false, stopped, stop: (error) => stop(error) }
+}
+
+/**
+ * Builds the child's copy of the saved history (2026-12-28). Every message gets a fresh object and
+ * a fresh content array, so a later host mutation of one request cannot reach the next one. The
+ * media assets inside are shared, never rebuilt: structuredClone would strip the Media.Asset
+ * prototype and fail request validation. Image and other media parts are dropped, because
+ * compaction runs on text-only models where an image adds nothing to the summary and can fail with
+ * "Media strings must be base64, a data URL or an http(s) URL". Text parts stay as they are.
+ */
+function childMessages(messages: ReadonlyArray<unknown>): unknown[] {
+	const kept: unknown[] = []
+	for (const message of messages) {
+		const content = (message as { content?: unknown } | null)?.content
+		if (!Array.isArray(content)) {
+			kept.push({ ...(message as object) })
+			continue
+		}
+		const parts = content.filter((part) => (part as { type?: unknown } | null)?.type !== "media")
+		// A message that carried only an image leaves nothing worth sending to a text-only model.
+		if (!parts.length && content.length) continue
+		kept.push({ ...(message as object), content: parts })
+	}
+	return kept
 }
 
 /** Thrown only for this module's own cancellations. The compaction wrapper resolves soft ones. */
@@ -465,7 +489,11 @@ export async function installV2CompactionFallback(
 		// containers per request; the message objects keep their prototypes.
 		const copy = { ...record.snapshot, messages: [...record.snapshot.messages] }
 		event.system = copy.system as typeof event.system
-		const messages = copy.messages as typeof event.messages
+		// Fresh messages per request; image and media parts are dropped (2026-12-28) because
+		// compaction here runs on text-only models, where an image adds nothing to the summary and
+		// can fail request validation ("Media strings must be base64, a data URL or an http(s) URL").
+		// Text parts stay as they are.
+		const messages = childMessages(copy.messages) as typeof event.messages
 		// The snapshot is older history only. Its final message may be a real user turn, so the
 		// summary instruction is always appended, whatever the last role, as the host would append it.
 		messages.push({ role: "user", content: [{ type: "text", text: SUMMARY_INSTRUCTION }] })
