@@ -2,6 +2,26 @@
 
 Automatic model fallback plugin for [OpenCode](https://github.com/sst/opencode). When a model API call fails, the plugin transparently switches to the next model in a configured fallback chain and replays the request — no manual intervention required.
 
+## Fork note (gthieleb, 2026-12-28)
+
+This repository is a fork of
+[youngbinkim0/opencode-fallback](https://github.com/youngbinkim0/opencode-fallback), version
+0.3.2. It carries three compaction fixes on top of upstream `main`:
+
+- [PR 14](https://github.com/youngbinkim0/opencode-fallback/pull/14) — keep `Media.Asset`
+  prototypes in request snapshots instead of `structuredClone`, which broke request validation
+  for sessions with image attachments.
+- [PR 16](https://github.com/youngbinkim0/opencode-fallback/pull/16) — create the temporary
+  compaction child without a parent, so it does not wake the parent session when it finishes.
+- Local change: image/media content parts are dropped from the saved history before the
+  compaction child sends it, because compaction runs on text-only models here.
+
+Install straight from git; `dist/` is committed, so no build step is needed:
+
+```json
+{ "package": "opencode-runtime-fallback@git+https://github.com/gthieleb/opencode-fallback.git" }
+```
+
 ## Features
 
 - **Automatic fallback** — detects rate limits, quota errors, model-not-found, and other retryable failures and switches models immediately

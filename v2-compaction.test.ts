@@ -230,8 +230,9 @@ describe("v2 compaction fallback", () => {
 		await f.setHandle()
 		const event = f.parentEvent()
 		await f.compaction(event)
+		// A child with a parent reports back when it finishes, which wakes the parent for another turn.
+		expect(f.created[0].parentID).toBeUndefined()
 		expect(f.created[0]).toMatchObject({
-			parentID: "parent",
 			agent: "build",
 			model: { id: "primary", providerID: "provider" },
 			permissions: DENY_ALL,
@@ -343,8 +344,30 @@ describe("v2 compaction fallback", () => {
 		expect(Object.hasOwn(again, "tools")).toBe(false)
 		const parent = { sessionID: "parent", agent: "build", model: event.model, system: [], messages: [] as unknown[], options: {}, tools: { bash: {} } }
 		await f.context(parent)
-		expect(parent.tools).toEqual({ bash: {} })
-		expect(parent.messages).toEqual([])
+		installed.cancel("parent")
+		await expect(run).rejects.toBeDefined()
+	})
+
+	test("media parts are dropped from the child context without mutating the saved history", async () => {
+		const f = fixture({ reply: () => ({ hang: true }) })
+		const installed = await f.setHandle()
+		const mediaPart = { type: "media", media: { source: { type: "base64", data: "AAAA", mediaType: "image/png" } } }
+		const event = f.parentEvent({
+			messages: [
+				{ role: "user", id: "u1", content: [{ type: "text", text: "what is in this picture?" }, mediaPart] },
+				{ role: "assistant", id: "a1", content: [{ type: "text", text: "a red square" }] },
+				{ role: "user", id: "u2", content: [mediaPart] },
+			] as never,
+		})
+		const before = JSON.parse(JSON.stringify(event.messages))
+		const run = f.compaction(event)
+		await tick()
+		expect(f.requests[0].messages).toEqual([
+			{ role: "user", id: "u1", content: [{ type: "text", text: "what is in this picture?" }] },
+			{ role: "assistant", id: "a1", content: [{ type: "text", text: "a red square" }] },
+			{ role: "user", content: [{ type: "text", text: SUMMARY_INSTRUCTION }] },
+		])
+		expect(JSON.parse(JSON.stringify(event.messages))).toEqual(before)
 		installed.cancel("parent")
 		await expect(run).rejects.toBeDefined()
 	})
